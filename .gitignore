@@ -1,0 +1,50 @@
+# Node modules
+node_modules/
+npm-debug.log
+package-lock.json
+
+# Python
+_pycache_/
+*.py[cod]
+*.so
+.Python
+*.pyc
+env/
+venv/
+*.egg-info/
+
+# Docker
+.dockerignore
+
+# Database backups
+backups/
+*.sql
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+*.backup
+
+# Sensitive data
+.env
+*.pem
+*.key
+
+# Build artifacts
+dist/
+build/

@@ -1,0 +1,72 @@
+version: '3.8'
+
+services:
+  # Database
+  postgres:
+    build: ./database
+    container_name: myproject-postgres
+    environment:
+      POSTGRES_DB: mydb
+      POSTGRES_USER: myuser
+      POSTGRES_PASSWORD: mypassword
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - myproject-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U myuser -d mydb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ETL
+  etl:
+    build: ./etl
+    container_name: myproject-etl
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_NAME: mydb
+      DB_USER: myuser
+      DB_PASSWORD: mypassword
+    networks:
+      - myproject-network
+
+  # Backend
+  backend:
+    build: ./backend
+    container_name: myproject-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      DB_HOST: postgres
+      DB_NAME: mydb
+      DB_USER: myuser
+      DB_PASSWORD: mypassword
+    networks:
+      - myproject-network
+
+  # Frontend
+  frontend:
+    build: ./frontend
+    container_name: myproject-frontend
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    networks:
+      - myproject-network
+
+volumes:
+  postgres-data:
+
+networks:
+  myproject-network:
+    driver: bridge
