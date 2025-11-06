@@ -234,13 +234,6 @@
             padding: 60px 20px;
             color: #999;
         }
-        
-        .empty-state svg {
-            width: 80px;
-            height: 80px;
-            margin-bottom: 20px;
-            opacity: 0.3;
-        }
     </style>
 </head>
 <body>
@@ -318,13 +311,138 @@
     </div>
 
     <script>
-        const API_BASE = 'http://' + window.location.hostname + ':30001';
-        const API_EMPLOYEES = API_BASE + '/api/employees';
-        const API_STATS = API_BASE + '/api/stats';
+        // ============================================
+        // Intelligent API Port Detection System
+        // ============================================
         
+        // Configuration: Possible port list (sorted by priority)
+        const POSSIBLE_PORTS = [
+            30001,  // Kubernetes NodePort (priority)
+            3000,   // Docker Compose
+            8080,   // Other possible ports
+            8000    // Development server port
+        ];
+        
+        // Detection timeout (milliseconds)
+        const DETECTION_TIMEOUT = 3000;
+        
+        // Global variables
+        let API_BASE = '';
+        let API_EMPLOYEES = '';
+        let API_STATS = '';
         let isConnected = false;
         let allEmployees = [];
-
+        
+        /**
+         * Detect available backend API port
+         * @returns {Promise<string>} Returns available API base URL
+         */
+        async function detectAPIPort() {
+            const hostname = window.location.hostname;
+            
+            console.log('🔍 Starting backend API detection...');
+            console.log(`   Hostname: ${hostname}`);
+            console.log(`   Trying ports: ${POSSIBLE_PORTS.join(', ')}`);
+            
+            // Iterate through all possible ports
+            for (const port of POSSIBLE_PORTS) {
+                const testURL = `http://${hostname}:${port}/health`;
+                console.log(`   📡 Testing: ${testURL}`);
+                
+                try {
+                    // Create timeout controller
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => {
+                        controller.abort();
+                        console.log(`   ⏱️  Port ${port} timeout`);
+                    }, DETECTION_TIMEOUT);
+                    
+                    // Send request
+                    const response = await fetch(testURL, {
+                        method: 'GET',
+                        signal: controller.signal,
+                        mode: 'cors',
+                        cache: 'no-cache'
+                    });
+                    
+                    // Clear timeout
+                    clearTimeout(timeoutId);
+                    
+                    // Check response
+                    if (response.ok) {
+                        const data = await response.json();
+                        if (data.status === 'ok') {
+                            const baseURL = `http://${hostname}:${port}`;
+                            console.log(`   ✅ Success! Using port: ${port}`);
+                            console.log(`   🎯 API Base URL: ${baseURL}`);
+                            return baseURL;
+                        }
+                    }
+                    
+                    console.log(`   ❌ Port ${port} invalid response`);
+                    
+                } catch (error) {
+                    if (error.name === 'AbortError') {
+                        console.log(`   ⏱️  Port ${port} request timeout`);
+                    } else {
+                        console.log(`   ❌ Port ${port} error: ${error.message}`);
+                    }
+                }
+            }
+            
+            // If all ports fail, use default port
+            const defaultURL = `http://${hostname}:${POSSIBLE_PORTS[0]}`;
+            console.warn(`   ⚠️  All port detection failed, using default: ${defaultURL}`);
+            return defaultURL;
+        }
+        
+        /**
+         * Initialize API configuration
+         */
+        async function initializeAPI() {
+            console.log('🚀 Initializing application...');
+            
+            // Show loading status
+            updateConnectionStatus(false);
+            document.getElementById('statusText').textContent = 'Detecting backend...';
+            
+            // Detect API port
+            API_BASE = await detectAPIPort();
+            API_EMPLOYEES = API_BASE + '/api/employees';
+            API_STATS = API_BASE + '/api/stats';
+            
+            // Display API address on page
+            console.log('📊 API configuration complete:');
+            console.log(`   Employees: ${API_EMPLOYEES}`);
+            console.log(`   Stats: ${API_STATS}`);
+            
+            // Try to load data
+            await fetchData();
+            await fetchStats();
+            
+            // Set auto-refresh (every 10 seconds)
+            setInterval(async () => {
+                if (isConnected) {
+                    await fetchData();
+                    await fetchStats();
+                }
+            }, 10000);
+            
+            // Set retry mechanism (every 5 seconds)
+            setInterval(async () => {
+                if (!isConnected) {
+                    console.log('🔄 Connection lost, retrying...');
+                    await fetchData();
+                    await fetchStats();
+                }
+            }, 5000);
+            
+            console.log('✅ Application initialization complete');
+        }
+        
+        /**
+         * Update connection status display
+         */
         function updateConnectionStatus(connected) {
             isConnected = connected;
             const statusDot = document.getElementById('statusDot');
@@ -339,12 +457,17 @@
             }
         }
 
+        /**
+         * Fetch employee data
+         */
         async function fetchData() {
             try {
+                console.log(`📥 Fetching employee data: ${API_EMPLOYEES}`);
+                
                 const response = await fetch(API_EMPLOYEES);
                 
                 if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
                 }
                 
                 const result = await response.json();
@@ -353,41 +476,80 @@
                     allEmployees = result.data;
                     displayEmployees(allEmployees);
                     updateConnectionStatus(true);
-                    document.getElementById('lastUpdate').textContent = 
-                        'Last update: ' + new Date().toLocaleTimeString();
+                    
+                    const now = new Date().toLocaleTimeString('en-US', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit'
+                    });
+                    document.getElementById('lastUpdate').textContent = `Last update: ${now}`;
+                    
+                    console.log(`✅ Successfully fetched ${result.count} employee records`);
+                } else {
+                    throw new Error('API returned failure status');
                 }
+                
             } catch (error) {
-                console.error('Fetch error:', error);
+                console.error('❌ Failed to fetch data:', error);
                 updateConnectionStatus(false);
+                
                 document.getElementById('data-body').innerHTML = 
                     `<tr><td colspan="8" class="error">
-                        Unable to connect to server (${API_BASE})<br>
-                        Error: ${error.message}
+                        <strong>Unable to connect to backend server</strong><br>
+                        API Address: ${API_BASE}<br>
+                        Error Message: ${error.message}<br><br>
+                        <em>Retrying automatically...</em>
                     </td></tr>`;
             }
         }
 
+        /**
+         * Fetch statistics
+         */
         async function fetchStats() {
             try {
+                console.log(`📊 Fetching statistics: ${API_STATS}`);
+                
                 const response = await fetch(API_STATS);
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                
                 const result = await response.json();
                 
                 if (result.success) {
                     const stats = result.stats;
-                    document.getElementById('totalEmployees').textContent = stats.total_employees || '0';
-                    document.getElementById('totalDepartments').textContent = stats.total_departments || '0';
+                    
+                    document.getElementById('totalEmployees').textContent = 
+                        stats.total_employees || '0';
+                    
+                    document.getElementById('totalDepartments').textContent = 
+                        stats.total_departments || '0';
+                    
                     document.getElementById('avgSalary').textContent = stats.avg_salary ? 
-                        '$' + Number(stats.avg_salary).toLocaleString() : '-';
+                        '$' + Number(stats.avg_salary).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2
+                        }) : '-';
+                    
                     document.getElementById('minSalary').textContent = stats.min_salary ? 
-                        '$' + Number(stats.min_salary).toLocaleString() : '-';
+                        '$' + Number(stats.min_salary).toLocaleString('en-US') : '-';
+                    
                     document.getElementById('maxSalary').textContent = stats.max_salary ? 
-                        '$' + Number(stats.max_salary).toLocaleString() : '-';
+                        '$' + Number(stats.max_salary).toLocaleString('en-US') : '-';
+                    
+                    console.log('✅ Statistics updated successfully');
                 }
+                
             } catch (error) {
-                console.error('Stats fetch error:', error);
+                console.error('❌ Failed to fetch statistics:', error);
             }
         }
 
+        /**
+         * Display employee list
+         */
         function displayEmployees(employees) {
             const tbody = document.getElementById('data-body');
             tbody.innerHTML = '';
@@ -396,7 +558,7 @@
                 tbody.innerHTML = `
                     <tr>
                         <td colspan="8" class="empty-state">
-                            <div>No employees found</div>
+                            <div>No employee data available</div>
                         </td>
                     </tr>
                 `;
@@ -411,14 +573,15 @@
                 row.insertCell(2).textContent = emp.email;
                 
                 const deptCell = row.insertCell(3);
-                const deptClass = 'dept-' + emp.department.toLowerCase().replace(' ', '-');
+                const deptClass = 'dept-' + emp.department.toLowerCase().replace(/\s+/g, '-');
                 deptCell.innerHTML = `<span class="department-badge ${deptClass}">${emp.department}</span>`;
                 
                 row.insertCell(4).textContent = emp.position;
                 
                 const salaryCell = row.insertCell(5);
                 salaryCell.className = 'salary';
-                salaryCell.textContent = emp.salary ? '$' + Number(emp.salary).toLocaleString() : '-';
+                salaryCell.textContent = emp.salary ? 
+                    '$' + Number(emp.salary).toLocaleString('en-US') : '-';
                 
                 row.insertCell(6).textContent = emp.country;
                 
@@ -431,12 +594,18 @@
             });
         }
 
+        /**
+         * Handle search (Enter key)
+         */
         function handleSearch(event) {
             if (event.key === 'Enter') {
                 searchEmployees();
             }
         }
 
+        /**
+         * Search employees
+         */
         function searchEmployees() {
             const query = document.getElementById('searchInput').value.toLowerCase().trim();
             
@@ -445,6 +614,8 @@
                 return;
             }
             
+            console.log(`🔍 Search keyword: "${query}"`);
+            
             const filtered = allEmployees.filter(emp => {
                 return (
                     emp.first_name.toLowerCase().includes(query) ||
@@ -452,35 +623,26 @@
                     emp.email.toLowerCase().includes(query) ||
                     emp.department.toLowerCase().includes(query) ||
                     emp.position.toLowerCase().includes(query) ||
-                    emp.employee_id.toLowerCase().includes(query)
+                    emp.employee_id.toLowerCase().includes(query) ||
+                    emp.country.toLowerCase().includes(query)
                 );
             });
             
+            console.log(`✅ Found ${filtered.length} matching records`);
             displayEmployees(filtered);
         }
-
-        // Initial load
-        console.log('Initializing Employee Management System...');
-        console.log('API Base:', API_BASE);
-        fetchData();
-        fetchStats();
         
-        // Auto-refresh
-        setInterval(() => {
-            if (isConnected) {
-                fetchData();
-                fetchStats();
-            }
-        }, 10000);
+        // ============================================
+        // Application Entry Point
+        // ============================================
         
-        // Retry if disconnected
-        setInterval(() => {
-            if (!isConnected) {
-                console.log('Retrying connection...');
-                fetchData();
-                fetchStats();
-            }
-        }, 5000);
+        // Initialize after DOM is loaded
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initializeAPI);
+        } else {
+            // DOM already loaded, initialize directly
+            initializeAPI();
+        }
     </script>
 </body>
 </html>
