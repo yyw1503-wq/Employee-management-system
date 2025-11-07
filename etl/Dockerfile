@@ -3,4 +3,4 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY etl.py .
-CMD ["python", "etl.py"]
+CMD ["python", "-u", "etl.py"]
